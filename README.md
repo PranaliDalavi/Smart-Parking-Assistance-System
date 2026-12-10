@@ -13,9 +13,10 @@ The project is written in C with STM32CubeIDE and the STM32 HAL, and was built s
 - **Five system states:** SAFE, WARNING, DANGER, CRITICAL and SENSOR ERROR
 - **Anti-flicker filter:** a new state is only accepted after 3 consecutive matching readings
 - **Non-blocking LED blinking** whose speed increases as the obstacle gets closer
+- **Independent watchdog:** a hung main loop is detected and the MCU resets within ~0.5 s (verified on hardware)
+- **Modular structure:** sensor driver, application logic, LED output and console are separate modules; the logic has no HAL dependency
 - **Fail-safe sensor error detection:** a missing or implausible echo is reported as an error, never as "safe"
-- **Glitch rejection:** echo pulses shorter than a plausible minimum are discarded
-- **Debug console over SWV/ITM:** immediate print on every state change plus a 500 ms heartbeat
+- **Plausibility check:** echo pulses shorter than a plausible minimum or longer than the sensor's maximum are discarded- **Debug console over SWV/ITM:** immediate print on every state change plus a 500 ms heartbeat
 - **Runs with or without the debugger:** the ITM output is guarded so `printf` can never hang the system
 
 ---
@@ -60,25 +61,27 @@ The main loop follows an **input → process → output** structure. Each line i
 ```c
 while (1)
 {
-    distance_cm = measure_distance();             // input
-    new_state   = distance_to_state(distance_cm); // process
-    state       = filter_state(new_state);        // process
-    update_leds(state);                           // output
-    print_status(state, distance_cm);             // output
+    distance_cm = hcsr04_measure_cm();                // input
+    raw_state   = park_distance_to_state(distance_cm); // process
+    state       = filter_state(raw_state);            // process
+    update_leds(state);                               // output
+    print_status(state, distance_cm);                 // output
+    (void)HAL_IWDG_Refresh(&hiwdg);                   // "still alive" signal to the watchdog
     HAL_Delay(LOOP_DELAY_MS);
 }
 ```
 
-| Function | Job |
-|---|---|
-| `measure_distance()` | Reads the echo captured since the previous pass, checks it is plausible, converts it to cm, then sends the next trigger pulse |
-| `distance_to_state()` | Maps a distance to a zone. Returns `STATE_SENSOR_ERROR` when there is no valid echo |
-| `filter_state()` | Anti-flicker filter. Keeps its memory in `static` local variables |
-| `blink_interval_ms()` | Returns the blink speed for a state (0 = steady) |
-| `update_leds()` | Lights the LED for the current state and blinks it using `HAL_GetTick()` |
-| `print_status()` | Prints on every state change, plus a heartbeat every 500 ms |
-| `delay_us()` | Microsecond busy-wait on the TIM2 counter, used only for the 11 µs trigger pulse |
-| `HAL_TIM_IC_CaptureCallback()` | Interrupt callback: records the rising edge and computes the echo width on the falling edge |
+| Module | Function | Job |
+|---|---|---|
+| `hcsr04_sensor.c` | `hcsr04_init()` | Stores the timer handle, starts TIM2 and the input-capture interrupt, reports errors |
+| | `hcsr04_measure_cm()` | Reads the echo captured since the previous pass, checks it is plausible, converts it to cm, then sends the next trigger pulse. Returns 0 if there is no valid echo |
+| | `HAL_TIM_IC_CaptureCallback()` | Interrupt callback: records the rising edge and computes the echo width on the falling edge |
+| `park_logic.c` | `park_distance_to_state()` | Maps a distance to a zone. Returns `STATE_SENSOR_ERROR` when there is no valid echo. No hardware access, so it can be tested on a PC |
+| | `filter_state()` | Anti-flicker filter. Keeps its memory in `static` local variables |
+| | `park_state_name()` | Bounds-checked state-to-text lookup for the console |
+| `leds.c` | `update_leds()` | Lights the LED for the current state and blinks it non-blocking using `HAL_GetTick()` |
+| | `leds_safe_state()` | Switches all four LEDs on with direct register access, usable from fault handlers |
+| `status.c` | `print_status()` | Prints on every state change, plus a heartbeat every 500 ms (debug builds only) |
 
 ### Distance measurement with input capture
 
@@ -114,7 +117,29 @@ The zone limits are `#define`s (`PARK_WARNING_LIMIT_CM` etc.) and can be changed
 
 ### Fail-safe design
 
-A parking sensor must never show "safe" when it cannot see. If no valid echo arrives (broken wire, dead sensor, no power), `measure_distance()` returns 0, and after 3 confirmations the system enters **SENSOR ERROR** with all four LEDs lit, a pattern no normal state uses. A ready flag (`ic_ready`) ensures that an old measurement is never reused once the sensor stops responding.
+A parking sensor must never show "safe" when it cannot see. If no valid echo arrives (dead sensor, no sensor power, broken ECHO wire on the sensor side), `hcsr04_measure_cm()` returns 0, and after 3 confirmations the system enters **SENSOR ERROR** with all four LEDs lit. A ready flag (`ic_ready`) ensures that an old measurement is never reused once the sensor stops responding. The flag and the echo width are copied inside a short critical section, so the interrupt can never change them halfway through a read.
+
+### Watchdog and safe state
+
+The independent watchdog (IWDG, clocked by the internal LSI oscillator) resets the MCU if the main loop stops refreshing it for about 500 ms (340–940 ms with LSI tolerance). After a watchdog reset the firmware prints `WARNING: reset by watchdog` in debug builds and then starts normally.
+
+If initialisation fails, `Error_Handler()` disables interrupts and switches all four LEDs on. If the watchdog is already running (errors after `MX_IWDG_Init()`, for example a failed sensor init), it is no longer refreshed, so the board resets and retries. Errors in the earlier clock, GPIO or timer setup stop the system in this safe state until a manual reset.
+
+While the debugger halts the CPU, the watchdog is frozen (`__HAL_DBGMCU_FREEZE_IWDG()`), so breakpoints do not cause resets.
+
+### Verified on hardware
+
+| Test | Result |
+|---|---|
+| Watchdog: simulated main-loop hang | Reset after ~0.5 s, system restarts and recovers (2026-12-10) |
+
+### Known limitations
+
+- "No echo" is currently treated as a sensor error. Pointing the sensor at open space or soft material can therefore show SENSOR ERROR, although nothing is broken.
+- After a reset the filter starts in SAFE, so the green LED shows for about 200 ms before the first readings are confirmed.
+- Until the internal pull-down on PA2 is enabled, a wire broken at the board side can leave PA2 floating, which may produce fake echoes instead of a SENSOR ERROR.
+
+All three are planned fixes (see Roadmap).
 
 ---
 
@@ -128,6 +153,7 @@ A parking sensor must never show "safe" when it cannot see. If no valid echo arr
 | TIM2 period | 0xFFFFFFFF (32-bit, free-running) |
 | TIM2 channel 3 | Input capture, both edges, no prescaler, filter 0 |
 | NVIC | TIM2 global interrupt enabled |
+| IWDG | LSI, prescaler 32, reload 499 → ~500 ms timeout |
 
 ---
 
@@ -168,11 +194,19 @@ State: SAFE, distance: 45 cm
 
 ```
 Core/
-  Inc/          Header files
+  Inc/
+    hcsr04_sensor.h   Sensor driver interface
+    park_logic.h      States, zone mapping, filter (no HAL)
+    leds.h            LED output and safe state
+    status.h          Debug console output
   Src/
-    main.c      Application code (measurement, states, LEDs, printing, callback)
-    syscalls.c  printf redirection to ITM, with the debugger guard
-*.ioc           CubeMX configuration (pins, clock, TIM2)
+    main.c            Init, main loop, Error_Handler
+    hcsr04_sensor.c   HC-SR04 driver: trigger, input capture, plausibility check
+    park_logic.c      Distance-to-zone mapping and anti-flicker filter
+    leds.c            Non-blocking LED blinking, safe state
+    status.c          State-change and heartbeat printing
+    syscalls.c        printf redirection to ITM
+*.ioc                 CubeMX configuration (pins, clock, TIM2, IWDG)
 ```
 
 ---
@@ -186,11 +220,16 @@ Core/
 - [x] Fail-safe SENSOR ERROR state
 - [x] Non-blocking LED blinking and heartbeat printing
 - [x] Interrupt-driven echo measurement with input capture
+- [x] Upper plausibility limit for the echo width
+- [x] Module split (sensor driver, logic, LEDs, status)
+- [x] Race-condition fix: critical section around shared ISR data
+- [x] Independent watchdog, verified on hardware
+- [x] Safe state (all LEDs) in Error_Handler
 - [ ] Internal pull-down on PA2 so a broken wire can never leave the input floating
-- [ ] Upper plausibility limit for the echo width (reject pulses longer than ~38 ms)
+- [ ] Separate "out of range" from "sensor fault"; start in a non-SAFE state after reset
 - [ ] Hysteresis at zone borders to stop flipping between neighbouring states
-- [ ] Non-blocking scheduler to replace `HAL_Delay()`, plus loop timing measurement
-- [ ] Optional: median filter, decimal distance, user button to switch zone sets, real parking zones, multiple sensors, OLED display
+- [ ] Cooperative scheduler to replace `HAL_Delay()`, plus WCET / timing measurement
+- [ ] Static analysis (compiler warnings, cppcheck MISRA) and PC unit tests for `park_logic`
 
 ---
 
@@ -201,9 +240,12 @@ Core/
 - **Floating inputs pick up mains hum.** An unconnected pin produced fake ~9 ms "echoes" (half a 50 Hz cycle). Every input needs a defined level.
 - **Variables written in an interrupt must be `volatile`**, and callbacks must stay short (no `printf`, no waiting).
 - **Clear a "data ready" flag after using the data**, or stale values will look valid forever.
+- **Breakpoints survive across debug sessions.** A forgotten breakpoint looked exactly like a frozen system.
+- **A halted debugger freezes the watchdog** only if you tell it to (`DBGMCU`). Without that, every breakpoint would reset the board.
 
 ---
 
 ## Author
 
 **Pranali** · GitHub: [@PranaliDalavi](https://github.com/PranaliDalavi)
+
