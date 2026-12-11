@@ -4,6 +4,8 @@
  *  Created on: Nov 6, 2026
  *      Author: prana
  */
+#include <stdint.h>
+#include <stdbool.h>
 
 #ifndef INC_PARK_LOGIC_H_
 #define INC_PARK_LOGIC_H_
@@ -26,6 +28,22 @@ typedef enum {
  */
 ParkState park_distance_to_state(uint32_t dist_cm);
 ParkState filter_state(ParkState raw_state);
+const char* park_state_name(ParkState s);
+ParkState park_distance_to_state(uint32_t dist_cm);
+ParkState filter_state(ParkState raw_state);
+
+/**
+ * @brief  Blind-zone hold: if the sensor suddenly reports "out of range"
+ *         right after CRITICAL, the object is too close to measure.
+ *         Keep CRITICAL instead of showing SAFE.
+ * @param  raw_state     State from park_distance_to_state()
+ * @param  out_of_range  true if the sensor reported "nothing in range"
+ * @param  last_state    Last confirmed (filtered) state
+ * @return CRITICAL while held, otherwise raw_state unchanged
+ */
+ParkState park_blind_zone_hold(ParkState raw_state, bool out_of_range,
+                               ParkState last_state);
+
 const char* park_state_name(ParkState s);
 
 #endif /* INC_PARK_LOGIC_H_ */

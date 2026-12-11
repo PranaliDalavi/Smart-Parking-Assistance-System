@@ -57,6 +57,16 @@ ParkState filter_state(ParkState raw_state) {
 	return stable;
 }
 
+ParkState park_blind_zone_hold(ParkState raw_state, bool out_of_range,
+		ParkState last_state) {
+	ParkState result = raw_state;
+
+	if (out_of_range && (last_state == STATE_CRITICAL)) {
+		result = STATE_CRITICAL; /* too close to measure: keep warning */
+	}
+	return result;
+}
+
 const char* park_state_name(ParkState s) {
 	const char *name = "UNKNOWN";
 
