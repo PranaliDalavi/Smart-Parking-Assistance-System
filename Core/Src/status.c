@@ -31,7 +31,7 @@ void print_status(ParkState park_state, uint32_t dist_cm) {
 		last_print_ms = now;
 	}
 #else
-	    (void)park_state;       /* parameters unused in release builds */
-	    (void)dist_cm;
-	#endif
+	(void)park_state;       /* parameters unused in release builds */
+	(void)dist_cm;
+#endif
 }

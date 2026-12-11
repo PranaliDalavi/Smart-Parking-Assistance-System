@@ -42,7 +42,7 @@ ParkState filter_state(ParkState raw_state);
  * @return CRITICAL while held, otherwise raw_state unchanged
  */
 ParkState park_blind_zone_hold(ParkState raw_state, bool out_of_range,
-                               ParkState last_state);
+		ParkState last_state);
 
 const char* park_state_name(ParkState s);
 

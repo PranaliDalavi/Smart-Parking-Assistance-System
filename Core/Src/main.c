@@ -114,10 +114,12 @@ int main(void) {
 	__HAL_RCC_CLEAR_RESET_FLAGS();
 
 	if (hcsr04_init(&htim2) != HCSR04_OK) {
+
 		Error_Handler();
 	}
+
 #ifdef DEBUG
-	(void) printf("Parking sensor started\r\n");
+	(void) printf("Parking Sensor started\r\n");
 #endif
 	/* USER CODE END 2 */
 
@@ -131,9 +133,12 @@ int main(void) {
 
 		distance_cm = hcsr04_measure_cm();
 		raw_state = park_distance_to_state(distance_cm);
+		raw_state = park_blind_zone_hold(raw_state,
+				(distance_cm == HCSR04_OUT_OF_RANGE_CM), state);
 		state = filter_state(raw_state);
 		update_leds(state);
 		print_status(state, distance_cm);
+
 
 		(void) HAL_IWDG_Refresh(&hiwdg);
 		HAL_Delay(LOOP_DELAY_MS);
@@ -296,7 +301,7 @@ static void MX_GPIO_Init(void) {
 
 	/*Configure GPIO pin Output Level */
 	HAL_GPIO_WritePin(GPIOD,
-	GPIO_PIN_12 | GPIO_PIN_13 | GPIO_PIN_14 | GPIO_PIN_15 | Audio_RST_Pin,
+			GPIO_PIN_12 | GPIO_PIN_13 | GPIO_PIN_14 | GPIO_PIN_15 | Audio_RST_Pin,
 			GPIO_PIN_RESET);
 
 	/*Configure GPIO pin : CS_I2C_SPI_Pin */
@@ -439,17 +444,17 @@ void Error_Handler(void) {
 }
 #ifdef USE_FULL_ASSERT
 /**
-  * @brief  Reports the name of the source file and the source line number
-  *         where the assert_param error has occurred.
-  * @param  file: pointer to the source file name
-  * @param  line: assert_param error line source number
-  * @retval None
-  */
+ * @brief  Reports the name of the source file and the source line number
+ *         where the assert_param error has occurred.
+ * @param  file: pointer to the source file name
+ * @param  line: assert_param error line source number
+ * @retval None
+ */
 void assert_failed(uint8_t *file, uint32_t line)
 {
-  /* USER CODE BEGIN 6 */
-  /* User can add his own implementation to report the file name and line number,
+	/* USER CODE BEGIN 6 */
+	/* User can add his own implementation to report the file name and line number,
      ex: printf("Wrong parameters value: file %s on line %d\r\n", file, line) */
-  /* USER CODE END 6 */
+	/* USER CODE END 6 */
 }
 #endif /* USE_FULL_ASSERT */

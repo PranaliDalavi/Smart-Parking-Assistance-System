@@ -54,7 +54,7 @@ static void send_trigger(void) {
 }
 
 uint32_t hcsr04_measure_cm(void) {
-	uint32_t dist = 0;
+	uint32_t dist = 0U;
 	uint32_t width = 0U;
 	bool have_new = false;
 	uint32_t primask;
@@ -69,15 +69,15 @@ uint32_t hcsr04_measure_cm(void) {
 		__set_PRIMASK(primask);
 
 		if (have_new) {
-		    if (width < ECHO_MIN_US) {
-		    	/* glitch: too short to be a real echo, dist stays 0 */
-		    } else if (width <= ECHO_MAX_US) {
-		    	dist = width / ECHO_US_PER_CM;       /* object measured */
-		    } else if (width <= ECHO_NO_OBJECT_MAX_US) {
-		    	dist = HCSR04_OUT_OF_RANGE_CM;       /* nothing in range */
-		    } else {
-		    	/* abnormally long pulse: treat as fault, dist stays 0 */
-		    }
+			if (width < ECHO_MIN_US) {
+				/* glitch: too short to be a real echo, dist stays 0 */
+			} else if (width <= ECHO_MAX_US) {
+				dist = width / ECHO_US_PER_CM;       /* object measured */
+			} else if (width <= ECHO_NO_OBJECT_MAX_US) {
+				dist = HCSR04_OUT_OF_RANGE_CM;       /* nothing in range */
+			} else {
+				/* abnormally long pulse: treat as fault, dist stays 0 */
+			}
 		}
 
 		send_trigger();
