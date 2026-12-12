@@ -31,6 +31,7 @@ ParkState filter_state(ParkState raw_state);
 const char* park_state_name(ParkState s);
 ParkState park_distance_to_state(uint32_t dist_cm);
 ParkState filter_state(ParkState raw_state);
+ParkState park_apply_hysteresis(ParkState raw_state, uint32_t dist_cm, ParkState last_state);
 
 /**
  * @brief  Blind-zone hold: if the sensor suddenly reports "out of range"

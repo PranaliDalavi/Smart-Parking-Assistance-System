@@ -61,9 +61,9 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_TIM2_Init(void);
 static void MX_IWDG_Init(void);
+
 /* USER CODE BEGIN PFP */
 
-/* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
@@ -135,6 +135,7 @@ int main(void)
 
 		distance_cm = hcsr04_measure_cm();
 		raw_state = park_distance_to_state(distance_cm);
+		raw_state = park_apply_hysteresis(raw_state, distance_cm, state);
 		raw_state = park_blind_zone_hold(raw_state,
 				(distance_cm == HCSR04_OUT_OF_RANGE_CM), state);
 		state = filter_state(raw_state);

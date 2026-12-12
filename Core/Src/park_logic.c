@@ -13,6 +13,10 @@
 #define PARK_CRITICAL_LIMIT_CM   (10U)
 #define PARK_DANGER_LIMIT_CM     (20U)
 #define PARK_WARNING_LIMIT_CM    (30U)
+#define PARK_HYSTERESIS_CM       (2U)
+
+/* Private function prototypes */
+static bool zone_band(ParkState s, uint32_t *lower, uint32_t *upper);
 
 static const char *const state_names[] = { "SAFE", "WARNING", "DANGER",
 		"CRITICAL", "SENSOR_ERROR" };
@@ -75,3 +79,45 @@ const char* park_state_name(ParkState s) {
 	}
 	return name;
 }
+
+
+static bool zone_band(ParkState s, uint32_t *lower, uint32_t *upper) {
+	bool has_band = true;
+
+	switch (s) {
+	case STATE_CRITICAL:
+		*lower = 1U;                        /* 0 means "no echo", not a distance */
+		*upper = PARK_CRITICAL_LIMIT_CM;
+		break;
+	case STATE_DANGER:
+		*lower = PARK_CRITICAL_LIMIT_CM;
+		*upper = PARK_DANGER_LIMIT_CM;
+		break;
+	case STATE_WARNING:
+		*lower = PARK_DANGER_LIMIT_CM;
+		*upper = PARK_WARNING_LIMIT_CM;
+		break;
+	default:
+		has_band = false;                   /* SAFE, SENSOR_ERROR: never held */
+		break;
+	}
+	return has_band;
+}
+
+ParkState park_apply_hysteresis(ParkState raw_state, uint32_t dist_cm,
+		ParkState last_state) {
+	ParkState result = raw_state;
+	uint32_t lower = 0U;
+	uint32_t upper = 0U;
+
+	if (zone_band(last_state, &lower, &upper)) {
+		if ((dist_cm >= lower) && (dist_cm < (upper + PARK_HYSTERESIS_CM))) {
+			result = last_state;
+		}
+	}
+	return result;
+}
+
+
+
+
