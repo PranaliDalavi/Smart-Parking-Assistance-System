@@ -80,8 +80,8 @@ int main(void)
   /* USER CODE BEGIN 1 */
 
 	uint32_t distance_cm = 0U;
-	ParkState raw_state = STATE_SAFE;
-	ParkState state = STATE_SAFE;
+	ParkState raw_state = STATE_SENSOR_ERROR;
+	ParkState state = STATE_SENSOR_ERROR;
 
   /* USER CODE END 1 */
 

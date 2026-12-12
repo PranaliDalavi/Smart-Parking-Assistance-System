@@ -38,8 +38,8 @@ ParkState park_distance_to_state(uint32_t dist_cm) {
 }
 
 ParkState filter_state(ParkState raw_state) {
-	static ParkState stable = STATE_SAFE;
-	static ParkState candidate = STATE_SAFE;
+	static ParkState stable = STATE_SENSOR_ERROR;
+	static ParkState candidate = STATE_SENSOR_ERROR;
 	static uint8_t count = 0U;
 
 	if (raw_state == stable) {
