@@ -18,6 +18,7 @@ The project is written in C with STM32CubeIDE and the STM32 HAL, and was built s
 - **Fail-safe sensor error detection:** a missing or implausible echo is reported as an error, never as "safe"
 - **Plausibility check:** echo pulses shorter than a plausible minimum or longer than the sensor's maximum are discarded- **Debug console over SWV/ITM:** immediate print on every state change plus a 500 ms heartbeat
 - **Runs with or without the debugger:** the ITM output is guarded so `printf` can never hang the system
+- **Hysteresis at zone borders:** a warning zone is entered immediately but only left 2 cm beyond its border, so the display does not flicker
 
 ---
 
@@ -60,14 +61,18 @@ The HC-SR04 echo output is 5 V. The divider brings it down to about 2.5 V, which
 The main loop follows an **input → process → output** structure. Each line is one function with one job:
 
 ```c
+```c
 while (1)
 {
-    distance_cm = hcsr04_measure_cm();                // input
-    raw_state   = park_distance_to_state(distance_cm); // process
-    state       = filter_state(raw_state);            // process
-    update_leds(state);                               // output
-    print_status(state, distance_cm);                 // output
-    (void)HAL_IWDG_Refresh(&hiwdg);                   // "still alive" signal to the watchdog
+    distance_cm = hcsr04_measure_cm();                          // input
+    raw_state   = park_distance_to_state(distance_cm);          // process
+    raw_state   = park_apply_hysteresis(raw_state, distance_cm, state);
+    raw_state   = park_blind_zone_hold(raw_state,
+                      (distance_cm == HCSR04_OUT_OF_RANGE_CM), state);
+    state       = filter_state(raw_state);                      // process
+    update_leds(state);                                         // output
+    print_status(state, distance_cm);                           // output
+    (void)HAL_IWDG_Refresh(&hiwdg);                             // "still alive" signal
     HAL_Delay(LOOP_DELAY_MS);
 }
 ```
@@ -79,6 +84,11 @@ while (1)
 | | `HAL_TIM_IC_CaptureCallback()` | Interrupt callback: records the rising edge and computes the echo width on the falling edge |
 | `park_logic.c` | `park_distance_to_state()` | Maps a distance to a zone. Returns `STATE_SENSOR_ERROR` when there is no valid echo. No hardware access, so it can be tested on a PC |
 | | `filter_state()` | Anti-flicker filter. Keeps its memory in `static` local variables |
+| `park_logic.c` | `park_distance_to_state()` | Maps a distance to a zone. Returns `STATE_SENSOR_ERROR` when there is no valid echo. No hardware access, so it can be tested on a PC |
+| | `filter_state()` | Anti-flicker filter. Keeps its memory in `static` local variables |
+| | `park_apply_hysteresis()` | Keeps the current warning zone until the distance is 2 cm beyond its border; escalation is never delayed |
+| | `park_blind_zone_hold()` | Keeps CRITICAL when the sensor reports "no echo" right after CRITICAL (object too close to measure) |
+| | `park_state_name()` | Bounds-checked state-to-text lookup for the console |
 | | `park_state_name()` | Bounds-checked state-to-text lookup for the console |
 | `leds.c` | `update_leds()` | Lights the LED for the current state and blinks it non-blocking using `HAL_GetTick()` |
 | | `leds_safe_state()` | Switches all four LEDs on with direct register access, usable from fault handlers |
@@ -147,6 +157,7 @@ Sensor faults are shown with all four LEDs blinking (system still running); fata
 | ECHO wire disconnected at the board (PA2 open) | Before: floating pin, fake 137–175 cm from 50 Hz mains hum. After internal pull-down: SENSOR ERROR (2026-12-12) |
 | Sensor power removed | SENSOR ERROR: all four LEDs blinking (2026-12-12) |
 | Reset with object at 25 cm | All four LEDs briefly, then WARNING; no SAFE flash (2026-12-12) |
+| Object held at a zone border (20 cm) | No flipping between WARNING and DANGER (2026-12-12) |
 
 ### Known limitations
 
@@ -241,7 +252,7 @@ Core/
 - [x] Safe state (all LEDs) in Error_Handler
 - [x] Internal pull-down on PA2 so a broken wire can never leave the input floating
 - [x] Separate "out of range" from "sensor fault"; start in a non-SAFE state after reset
-- [ ] Hysteresis at zone borders to stop flipping between neighbouring states
+- [x] Hysteresis at zone borders to stop flipping between neighbouring states
 - [ ] Cooperative scheduler to replace `HAL_Delay()`, plus WCET / timing measurement
 - [ ] Static analysis (compiler warnings, cppcheck MISRA) and PC unit tests for `park_logic`
 
