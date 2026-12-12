@@ -118,7 +118,7 @@ The zone limits are `#define`s (`PARK_WARNING_LIMIT_CM` etc.) and can be changed
 
 ### Fail-safe design
 
-A parking sensor must never show "safe" when it cannot see. If no valid echo arrives (dead sensor, no sensor power, broken ECHO wire on the sensor side), `hcsr04_measure_cm()` returns 0, and after 3 confirmations the system enters **SENSOR ERROR** with all four LEDs lit. A ready flag (`ic_ready`) ensures that an old measurement is never reused once the sensor stops responding. The flag and the echo width are copied inside a short critical section, so the interrupt can never change them halfway through a read.
+A parking sensor must never show "safe" when it cannot see. If no valid echo arrives (dead sensor, no sensor power, broken ECHO wire), `hcsr04_measure_cm()` returns 0, and after 3 confirmations the system enters **SENSOR ERROR** with all four LEDs lit. A ready flag (`ic_ready`) ensures that an old measurement is never reused once the sensor stops responding. The flag and the echo width are copied inside a short critical section, so the interrupt can never change them halfway through a read.
 
 ### Watchdog and safe state
 
@@ -139,13 +139,13 @@ While the debugger halts the CPU, the watchdog is frozen (`__HAL_DBGMCU_FREEZE_I
 | Nothing in range | SAFE (green), console shows "no echo" (2026-12-11) |
 | Object touching the sensor (blind zone) | Stays CRITICAL (blue) (2026-12-11) |
 | Sensor power removed | SENSOR ERROR, all four LEDs (2026-12-11) |
+| ECHO wire disconnected at the board (PA2 open) | Before: floating pin, fake 137–175 cm from 50 Hz mains hum. After internal pull-down: SENSOR ERROR (2026-12-12) |
 
 ### Known limitations
 
 - The blind-zone hold only works if CRITICAL was confirmed first (about 180 ms below 10 cm). A very fast approach directly into the blind zone can still show SAFE.
 - The sensor's "no echo" pulse (~47 ms on this module) must end before the next trigger, so the measurement period must stay at 60 ms or more.
 - After a reset the filter starts in SAFE, so the green LED shows for about 200 ms before the first readings are confirmed.
-- Until the internal pull-down on PA2 is enabled, a wire broken at the board side can leave PA2 floating, which may produce fake echoes instead of a SENSOR ERROR.
 
 All three are planned fixes (see Roadmap).
 
@@ -233,7 +233,7 @@ Core/
 - [x] Race-condition fix: critical section around shared ISR data
 - [x] Independent watchdog, verified on hardware
 - [x] Safe state (all LEDs) in Error_Handler
-- [ ] Internal pull-down on PA2 so a broken wire can never leave the input floating
+- [x] Internal pull-down on PA2 so a broken wire can never leave the input floating
 - [ ] Separate "out of range" from "sensor fault"; start in a non-SAFE state after reset
 - [ ] Hysteresis at zone borders to stop flipping between neighbouring states
 - [ ] Cooperative scheduler to replace `HAL_Delay()`, plus WCET / timing measurement
@@ -250,6 +250,8 @@ Core/
 - **Clear a "data ready" flag after using the data**, or stale values will look valid forever.
 - **Breakpoints survive across debug sessions.** A forgotten breakpoint looked exactly like a frozen system.
 - **A halted debugger freezes the watchdog** only if you tell it to (`DBGMCU`). Without that, every breakpoint would reset the board.
+- **Reproduce a bug before fixing it.** Measuring the fake echoes first (137–175 cm ≈ half a 50 Hz period) proved the cause and made the fix verifiable.
+- **Code generators reformat their own sections.** Commit before regenerating and review the diff.
 
 ---
 
