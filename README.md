@@ -112,7 +112,8 @@ All time differences use unsigned subtraction (`now - start`), so they stay corr
 | WARNING | 20–29 cm | Orange, slow blink |
 | DANGER | 10–19 cm | Red, fast blink |
 | CRITICAL | < 10 cm | Blue, fastest blink |
-| SENSOR ERROR | No valid echo | All four LEDs on |
+| SENSOR ERROR | No valid echo | All four LEDs blinking |
+
 
 The zone limits are `#define`s (`PARK_WARNING_LIMIT_CM` etc.) and can be changed in one place, for example to real parking distances of 100 / 50 / 20 cm.
 
@@ -128,6 +129,8 @@ If initialisation fails, `Error_Handler()` disables interrupts and switches all 
 
 While the debugger halts the CPU, the watchdog is frozen (`__HAL_DBGMCU_FREEZE_IWDG()`), so breakpoints do not cause resets.
 
+Sensor faults are shown with all four LEDs blinking (system still running); fatal faults with all four LEDs steady.
+
 ### Verified on hardware
 
 | Test | Result |
@@ -140,6 +143,9 @@ While the debugger halts the CPU, the watchdog is frozen (`__HAL_DBGMCU_FREEZE_I
 | Object touching the sensor (blind zone) | Stays CRITICAL (blue) (2026-12-11) |
 | Sensor power removed | SENSOR ERROR, all four LEDs (2026-12-11) |
 | ECHO wire disconnected at the board (PA2 open) | Before: floating pin, fake 137–175 cm from 50 Hz mains hum. After internal pull-down: SENSOR ERROR (2026-12-12) |
+| Reset with object at 25 cm | All four LEDs briefly, then WARNING; no SAFE flash (2026-12-12) |
+| ECHO wire disconnected at the board (PA2 open) | Before: floating pin, fake 137–175 cm from 50 Hz mains hum. After internal pull-down: SENSOR ERROR (2026-12-12) |
+| Sensor power removed | SENSOR ERROR: all four LEDs blinking (2026-12-12) |
 | Reset with object at 25 cm | All four LEDs briefly, then WARNING; no SAFE flash (2026-12-12) |
 
 ### Known limitations
@@ -234,7 +240,7 @@ Core/
 - [x] Independent watchdog, verified on hardware
 - [x] Safe state (all LEDs) in Error_Handler
 - [x] Internal pull-down on PA2 so a broken wire can never leave the input floating
-- [ ] Separate "out of range" from "sensor fault"; start in a non-SAFE state after reset
+- [x] Separate "out of range" from "sensor fault"; start in a non-SAFE state after reset
 - [ ] Hysteresis at zone borders to stop flipping between neighbouring states
 - [ ] Cooperative scheduler to replace `HAL_Delay()`, plus WCET / timing measurement
 - [ ] Static analysis (compiler warnings, cppcheck MISRA) and PC unit tests for `park_logic`
@@ -251,7 +257,11 @@ Core/
 - **Breakpoints survive across debug sessions.** A forgotten breakpoint looked exactly like a frozen system.
 - **A halted debugger freezes the watchdog** only if you tell it to (`DBGMCU`). Without that, every breakpoint would reset the board.
 - **Reproduce a bug before fixing it.** Measuring the fake echoes first (137–175 cm ≈ half a 50 Hz period) proved the cause and made the fix verifiable.
-- **Code generators reformat their own sections.** Commit before regenerating and review the diff.
+- **Code generators reformat their own sections.** Commit before regenerating, review the diff, and don't reformat generated code by hand: CubeMX will undo it.
+- **Edit code and Markdown only in a code editor.** Microsoft Word saved the README as UTF-16, so Git treated it as binary and GitHub could not render it. Check with `file README.md` before committing, and never run an encoding conversion twice.
+- **"No echo" is not the same as "sensor broken".** The HC-SR04 sends a ~47 ms timeout pulse when nothing is in range. Measuring it with Live Expressions showed that "nothing there" and "no signal at all" can be told apart, so out of range is now SAFE while a dead sensor is still an error.
+- **A fix can open a new hole.** Treating "no echo" as SAFE made the board show green when an object touched the sensor (blind zone). Testing the edge case right after the change found it, and a blind-zone hold now keeps CRITICAL.
+- **Different faults need different signals.** Sensor faults blink (system still alive), fatal faults are steady. Before, both looked identical, so the LEDs could not tell you what was wrong.
 
 ---
 
