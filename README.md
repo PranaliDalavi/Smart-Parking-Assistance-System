@@ -140,12 +140,12 @@ While the debugger halts the CPU, the watchdog is frozen (`__HAL_DBGMCU_FREEZE_I
 | Object touching the sensor (blind zone) | Stays CRITICAL (blue) (2026-12-11) |
 | Sensor power removed | SENSOR ERROR, all four LEDs (2026-12-11) |
 | ECHO wire disconnected at the board (PA2 open) | Before: floating pin, fake 137–175 cm from 50 Hz mains hum. After internal pull-down: SENSOR ERROR (2026-12-12) |
+| Reset with object at 25 cm | All four LEDs briefly, then WARNING; no SAFE flash (2026-12-12) |
 
 ### Known limitations
 
 - The blind-zone hold only works if CRITICAL was confirmed first (about 180 ms below 10 cm). A very fast approach directly into the blind zone can still show SAFE.
 - The sensor's "no echo" pulse (~47 ms on this module) must end before the next trigger, so the measurement period must stay at 60 ms or more.
-- After a reset the filter starts in SAFE, so the green LED shows for about 200 ms before the first readings are confirmed.
 
 All three are planned fixes (see Roadmap).
 

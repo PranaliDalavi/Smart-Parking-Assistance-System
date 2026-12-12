@@ -11,6 +11,7 @@
 #define BLINK_WARNING_MS         (400U)
 #define BLINK_DANGER_MS          (200U)
 #define BLINK_CRITICAL_MS        (100U)
+#define BLINK_SENSOR_ERROR_MS    (300U)
 
 #define LED_ALL_PINS   (GPIO_PIN_12 | GPIO_PIN_13 | GPIO_PIN_14 | GPIO_PIN_15)
 
@@ -27,6 +28,9 @@ static uint32_t blink_interval_ms(ParkState park_state) {
 	case STATE_CRITICAL:
 		interval = BLINK_CRITICAL_MS;
 		break;
+	case STATE_SENSOR_ERROR:
+		interval = BLINK_SENSOR_ERROR_MS;
+		break;
 	default:
 		interval = 0U;
 		break;
@@ -37,8 +41,16 @@ static uint32_t blink_interval_ms(ParkState park_state) {
 void update_leds(ParkState park_state) {
 	static uint32_t last_toggle_ms = 0U;
 	static bool blink_on = true;
+	static ParkState last_state = STATE_COUNT;
 	uint32_t now = HAL_GetTick();
 	uint32_t interval = blink_interval_ms(park_state);
+
+
+	if (park_state != last_state) {
+		blink_on = true;
+		last_toggle_ms = now;
+		last_state = park_state;
+	}
 
 	if (interval == 0U) {
 		blink_on = true;
