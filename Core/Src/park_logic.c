@@ -15,14 +15,6 @@
 #define PARK_WARNING_LIMIT_CM    (30U)
 #define PARK_HYSTERESIS_CM       (2U)
 
-/* Private function prototypes */
-static bool zone_band(ParkState s, uint32_t *lower, uint32_t *upper);
-
-static const char *const state_names[] = { "SAFE", "WARNING", "DANGER",
-		"CRITICAL", "SENSOR_ERROR" };
-
-_Static_assert((sizeof(state_names) / sizeof(state_names[0])) == (size_t)STATE_COUNT,
-		"state_names[] must have one entry per ParkState");
 
 ParkState park_distance_to_state(uint32_t dist_cm) {
 	ParkState result;
@@ -71,15 +63,21 @@ ParkState park_blind_zone_hold(ParkState raw_state, bool out_of_range,
 	return result;
 }
 
+static bool zone_band(ParkState s, uint32_t *lower, uint32_t *upper);
+
 const char* park_state_name(ParkState s) {
-	const char *name = "UNKNOWN";
+static const char *const state_names[] = { "SAFE", "WARNING", "DANGER",
+		"CRITICAL", "SENSOR_ERROR" };
 
-	if (s < STATE_COUNT) {
-		name = state_names[s];
-	}
-	return name;
+_Static_assert((sizeof(state_names) / sizeof(state_names[0])) == (size_t)STATE_COUNT,
+		"state_names[] must have one entry per ParkState");
+const char *name = "UNKNOWN";
+
+if (s < STATE_COUNT) {
+	name = state_names[s];
 }
-
+return name;
+}
 
 static bool zone_band(ParkState s, uint32_t *lower, uint32_t *upper) {
 	bool has_band = true;

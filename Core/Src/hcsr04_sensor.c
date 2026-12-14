@@ -15,15 +15,13 @@
 #define ECHO_MAX_US              (40000U)  /* longer than any real pulse (~38 ms): glitch */
 #define ECHO_NO_OBJECT_MAX_US    (60000U)
 
-
 static TIM_HandleTypeDef *hcsr04_tim;
-static uint32_t ic_rise;
 static volatile uint32_t ic_width;
 static volatile bool ic_ready = false;
 
 static void delay_us(uint32_t us) {
 	uint32_t start = __HAL_TIM_GET_COUNTER(hcsr04_tim);
-	while ( __HAL_TIM_GET_COUNTER(hcsr04_tim) - start < us) {
+	while (( __HAL_TIM_GET_COUNTER(hcsr04_tim) - start) < us) {
 
 	}
 
@@ -86,6 +84,7 @@ uint32_t hcsr04_measure_cm(void) {
 }
 
 void HAL_TIM_IC_CaptureCallback(TIM_HandleTypeDef *htim) {
+	static uint32_t ic_rise = 0U;
 	uint32_t value;
 
 	if ((htim == hcsr04_tim) && (htim->Channel == HAL_TIM_ACTIVE_CHANNEL_3)) {

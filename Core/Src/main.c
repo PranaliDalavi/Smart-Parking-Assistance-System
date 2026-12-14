@@ -76,13 +76,7 @@ static void task_status(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-static SchedulerTask tasks[] = {
-	{ task_sensor, SENSOR_PERIOD_MS, 0U },
-	{ task_leds,   LED_PERIOD_MS,    0U },
-	{ task_status, STATUS_PERIOD_MS, 0U },
-};
 
-#define TASK_COUNT  ((uint32_t)(sizeof(tasks) / sizeof(tasks[0])))
 /* USER CODE END 0 */
 
 /**
@@ -93,7 +87,12 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-
+	static SchedulerTask tasks[] = {
+			{ task_sensor, SENSOR_PERIOD_MS, 0U },   /* run, period_ms, last_run_ms */
+			{ task_leds,   LED_PERIOD_MS,    0U },
+			{ task_status, STATUS_PERIOD_MS, 0U },
+		};
+		const uint32_t task_count = (uint32_t)(sizeof(tasks) / sizeof(tasks[0]));
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/
@@ -135,7 +134,7 @@ int main(void)
 	(void) printf("Parking Sensor started\r\n");
 #endif
 	timing_init();
-	scheduler_init(tasks, TASK_COUNT, HAL_GetTick());
+	scheduler_init(tasks, task_count, HAL_GetTick());
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -146,7 +145,7 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
 
-		scheduler_run(tasks, TASK_COUNT, HAL_GetTick());
+		scheduler_run(tasks, task_count, HAL_GetTick());
 		(void) HAL_IWDG_Refresh(&hiwdg);
 	}
 
