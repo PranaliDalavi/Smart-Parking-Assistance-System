@@ -12,13 +12,17 @@ The project is written in C with STM32CubeIDE and the STM32 HAL, and was built s
 - **Interrupt-driven echo capture** using TIM2 input capture (no busy-waiting on the echo pin)
 - **Five system states:** SAFE, WARNING, DANGER, CRITICAL and SENSOR ERROR
 - **Anti-flicker filter:** a new state is only accepted after 3 consecutive matching readings
-- **Non-blocking LED blinking** whose speed increases as the obstacle gets closer
-- **Independent watchdog:** a hung main loop is detected and the MCU resets within ~0.5 s (verified on hardware)
-- **Modular structure:** sensor driver, application logic, LED output and console are separate modules; the logic has no HAL dependency
-- **Fail-safe sensor error detection:** a missing or implausible echo is reported as an error, never as "safe"
-- **Plausibility check:** echo pulses shorter than a plausible minimum or longer than the sensor's maximum are discarded- **Debug console over SWV/ITM:** immediate print on every state change plus a 500 ms heartbeat
-- **Runs with or without the debugger:** the ITM output is guarded so `printf` can never hang the system
 - **Hysteresis at zone borders:** a warning zone is entered immediately but only left 2 cm beyond its border, so the display does not flicker
+- **Blind-zone hold:** an object too close to measure keeps the CRITICAL warning instead of showing "safe"
+- **Non-blocking LED blinking** whose speed increases as the obstacle gets closer
+- **Time-triggered cooperative scheduler:** sensor task every 60 ms, LED task every 10 ms, console every 100 ms; no `HAL_Delay()` in the main loop
+- **Measured timing:** worst-case execution time of every task measured with the DWT cycle counter; total CPU load about 0.4 %
+- **Independent watchdog:** a hung main loop is detected and the MCU resets within ~0.5 s (verified on hardware)
+- **Fail-safe fault handling:** sensor faults blink all four LEDs, fatal faults (Error_Handler, HardFault) switch them on steady; a missing echo is never reported as "safe"
+- **Plausibility check:** echo pulses shorter than a plausible minimum or longer than the sensor's maximum are discarded
+- **Modular structure:** sensor driver, application logic, scheduler, LED output and console are separate modules; the logic and the scheduler have no HAL dependency
+- **Debug console over SWV/ITM:** immediate print on every state change plus a 500 ms heartbeat
+- **Runs with or without the debugger:** the ITM output is guarded so `printf` can never hang the system
 
 ---
 
@@ -32,7 +36,6 @@ The project is written in C with STM32CubeIDE and the STM32 HAL, and was built s
 | Breadboard and jumper wires | |
 | On-board LEDs | PD12 green, PD13 orange, PD14 red, PD15 blue |
 
-
 ### Wiring
 
 | HC-SR04 | STM32F407G-DISC1 |
@@ -40,7 +43,7 @@ The project is written in C with STM32CubeIDE and the STM32 HAL, and was built s
 | VCC | 5V |
 | GND | GND |
 | TRIG | PA1 (GPIO output) |
-| ECHO | PA2 (TIM2_CH3) through a voltage divider |
+| ECHO | PA2 (TIM2_CH3) through a voltage divider, internal pull-down enabled |
 
 ```
 HC-SR04 ECHO ──[1 kΩ]──┬──── PA2 (TIM2_CH3)
@@ -50,49 +53,62 @@ HC-SR04 ECHO ──[1 kΩ]──┬──── PA2 (TIM2_CH3)
                       GND
 ```
 
-The HC-SR04 echo output is 5 V. The divider brings it down to about 2.5 V, which is a safe logic-high level for the STM32's 3.3 V input.
+The HC-SR04 echo output is 5 V. The divider brings it down to about 2.5 V, which is a safe logic-high level for the STM32's 3.3 V input. The internal pull-down on PA2 keeps the pin at a defined low level if the wire to the board breaks.
 
 ---
 
 ## How it works
 
-### Main loop
+### Main loop and tasks
 
-The main loop follows an **input → process → output** structure. Each line is one function with one job:
+The main loop only runs a time-triggered cooperative scheduler. The work is split into three tasks, each with its own period:
 
 ```c
-```c
+scheduler_init(tasks, TASK_COUNT, HAL_GetTick());    /* once, before the loop */
+
 while (1)
 {
-    distance_cm = hcsr04_measure_cm();                          // input
-    raw_state   = park_distance_to_state(distance_cm);          // process
-    raw_state   = park_apply_hysteresis(raw_state, distance_cm, state);
-    raw_state   = park_blind_zone_hold(raw_state,
-                      (distance_cm == HCSR04_OUT_OF_RANGE_CM), state);
-    state       = filter_state(raw_state);                      // process
-    update_leds(state);                                         // output
-    print_status(state, distance_cm);                           // output
-    (void)HAL_IWDG_Refresh(&hiwdg);                             // "still alive" signal
-    HAL_Delay(LOOP_DELAY_MS);
+    scheduler_run(tasks, TASK_COUNT, HAL_GetTick()); /* runs every task that is due */
+    (void)HAL_IWDG_Refresh(&hiwdg);                  /* "still alive" signal */
 }
 ```
+
+| Task | Period | Job |
+|---|---|---|
+| `task_sensor()` | 60 ms | Measure, map to a zone, apply hysteresis and blind-zone hold, filter |
+| `task_leds()` | 10 ms | Show the current state on the LEDs |
+| `task_status()` | 100 ms | Print state and distance to the debug console |
+
+The sensor task keeps the **input → process** chain in one place:
+
+```c
+distance_cm = hcsr04_measure_cm();                                   // input
+raw_state   = park_distance_to_state(distance_cm);                   // process
+raw_state   = park_apply_hysteresis(raw_state, distance_cm, state);
+raw_state   = park_blind_zone_hold(raw_state,
+                  (distance_cm == HCSR04_OUT_OF_RANGE_CM), state);
+state       = filter_state(raw_state);                               // result
+```
+
+`state` and `distance_cm` are file-scope `static` variables in `main.c`: written by the sensor task, read by the LED and console tasks. Tasks never interrupt each other, so no locks are needed.
 
 | Module | Function | Job |
 |---|---|---|
 | `hcsr04_sensor.c` | `hcsr04_init()` | Stores the timer handle, starts TIM2 and the input-capture interrupt, reports errors |
-| | `hcsr04_measure_cm()` | Reads the echo captured since the previous pass, checks it is plausible, converts it to cm, then sends the next trigger pulse. Returns 0 if there is no valid echo |
+| | `hcsr04_measure_cm()` | Reads the echo captured since the previous pass, checks it is plausible, converts it to cm, then sends the next trigger pulse. Returns 0 for a fault and `HCSR04_OUT_OF_RANGE_CM` when nothing is in range |
 | | `HAL_TIM_IC_CaptureCallback()` | Interrupt callback: records the rising edge and computes the echo width on the falling edge |
 | `park_logic.c` | `park_distance_to_state()` | Maps a distance to a zone. Returns `STATE_SENSOR_ERROR` when there is no valid echo. No hardware access, so it can be tested on a PC |
-| | `filter_state()` | Anti-flicker filter. Keeps its memory in `static` local variables |
-| `park_logic.c` | `park_distance_to_state()` | Maps a distance to a zone. Returns `STATE_SENSOR_ERROR` when there is no valid echo. No hardware access, so it can be tested on a PC |
-| | `filter_state()` | Anti-flicker filter. Keeps its memory in `static` local variables |
 | | `park_apply_hysteresis()` | Keeps the current warning zone until the distance is 2 cm beyond its border; escalation is never delayed |
 | | `park_blind_zone_hold()` | Keeps CRITICAL when the sensor reports "no echo" right after CRITICAL (object too close to measure) |
+| | `filter_state()` | Anti-flicker filter: a new state needs 3 matching readings. Starts in `STATE_SENSOR_ERROR` after reset |
 | | `park_state_name()` | Bounds-checked state-to-text lookup for the console |
-| | `park_state_name()` | Bounds-checked state-to-text lookup for the console |
-| `leds.c` | `update_leds()` | Lights the LED for the current state and blinks it non-blocking using `HAL_GetTick()` |
+| `scheduler.c` | `scheduler_init()` | Sets every task's start time once, before the main loop |
+| | `scheduler_run()` | Runs each task whose period has elapsed; wrap-safe, drift-free (`last_run += period`), skips NULL entries. No HAL dependency |
+| `timing.c` | `timing_init()` | Enables the DWT cycle counter |
+| | `timing_start()` / `timing_stop()` | Measure a task's execution time in CPU cycles and keep the maximum |
+| `leds.c` | `update_leds()` | Shows the state on the LEDs, blinks non-blocking with `HAL_GetTick()`, restarts the blink phase on every state change |
 | | `leds_safe_state()` | Switches all four LEDs on with direct register access, usable from fault handlers |
-| `status.c` | `print_status()` | Prints on every state change, plus a heartbeat every 500 ms (debug builds only) |
+| `status.c` | `print_status()` | Prints on every state change plus a 500 ms heartbeat (debug builds only); shows "no echo" instead of a fake distance |
 
 ### Distance measurement with input capture
 
@@ -104,7 +120,7 @@ ECHO:  ____|‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾‾|______
            store start time  width = end − start, set ready flag
 ```
 
-The measurement is **pipelined**: each loop pass first reads the result of the *previous* trigger, then sends a new one. The echo is timed by hardware in the background while the loop does other work. Because the loop period (~60 ms) is longer than the longest possible echo (~38 ms), every echo is finished before the next trigger, as the HC-SR04 datasheet requires.
+The measurement is **pipelined**: each sensor task run first reads the result of the *previous* trigger, then sends a new one. The echo is timed by hardware in the background while the other tasks run. The sensor period (60 ms) is longer than the longest pulse this module produces (~47 ms "no echo" timeout), so every echo is finished before the next trigger, as the HC-SR04 datasheet requires.
 
 ```
 distance [cm] = echo width [µs] / 58
@@ -112,34 +128,57 @@ distance [cm] = echo width [µs] / 58
 
 (Sound travels about 1 cm in 29 µs; the echo covers the distance twice.)
 
+| Echo pulse width | Meaning | Result |
+|---|---|---|
+| no pulse | sensor dead, no power, broken wire | 0 → SENSOR ERROR |
+| < 100 µs | glitch | 0 → SENSOR ERROR |
+| 100 – 40 000 µs | object measured | distance in cm |
+| 40 000 – 60 000 µs | sensor's "no echo" timeout: nothing in range | `HCSR04_OUT_OF_RANGE_CM` → SAFE |
+| > 60 000 µs | abnormal (echo stuck high) | 0 → SENSOR ERROR |
+
 All time differences use unsigned subtraction (`now - start`), so they stay correct when the counter wraps around.
 
 ### States and LEDs
 
 | State | Distance (desk-test zones) | LED |
 |---|---|---|
-| SAFE | ≥ 30 cm | Green, steady |
+| SAFE | ≥ 30 cm or nothing in range | Green, steady |
 | WARNING | 20–29 cm | Orange, slow blink |
 | DANGER | 10–19 cm | Red, fast blink |
-| CRITICAL | < 10 cm | Blue, fastest blink |
+| CRITICAL | < 10 cm, or too close to measure | Blue, fastest blink |
 | SENSOR ERROR | No valid echo | All four LEDs blinking |
+| Fatal fault (Error_Handler, HardFault) | – | All four LEDs steady |
 
-
-The zone limits are `#define`s (`PARK_WARNING_LIMIT_CM` etc.) and can be changed in one place, for example to real parking distances of 100 / 50 / 20 cm.
+The zone limits are `#define`s (`PARK_WARNING_LIMIT_CM` etc.) and can be changed in one place, for example to real parking distances of 100 / 50 / 20 cm. The hysteresis bands follow automatically.
 
 ### Fail-safe design
 
-A parking sensor must never show "safe" when it cannot see. If no valid echo arrives (dead sensor, no sensor power, broken ECHO wire), `hcsr04_measure_cm()` returns 0, and after 3 confirmations the system enters **SENSOR ERROR** with all four LEDs lit. A ready flag (`ic_ready`) ensures that an old measurement is never reused once the sensor stops responding. The flag and the echo width are copied inside a short critical section, so the interrupt can never change them halfway through a read.
+A parking sensor must never show "safe" when it cannot see. If no valid echo arrives (dead sensor, no sensor power, broken ECHO wire), `hcsr04_measure_cm()` returns 0, and after 3 confirmations the system enters **SENSOR ERROR** with all four LEDs blinking. A ready flag (`ic_ready`) ensures that an old measurement is never reused once the sensor stops responding. The flag and the echo width are copied inside a short critical section, so the interrupt can never change them halfway through a read.
+
+After a reset the system starts in SENSOR ERROR and only shows a zone after three confirmed readings, so it never claims "safe" before it has measured.
 
 ### Watchdog and safe state
 
 The independent watchdog (IWDG, clocked by the internal LSI oscillator) resets the MCU if the main loop stops refreshing it for about 500 ms (340–940 ms with LSI tolerance). After a watchdog reset the firmware prints `WARNING: reset by watchdog` in debug builds and then starts normally.
 
-If initialisation fails, `Error_Handler()` disables interrupts and switches all four LEDs on. If the watchdog is already running (errors after `MX_IWDG_Init()`, for example a failed sensor init), it is no longer refreshed, so the board resets and retries. Errors in the earlier clock, GPIO or timer setup stop the system in this safe state until a manual reset.
+If initialisation fails, `Error_Handler()` disables interrupts and switches all four LEDs on. If the watchdog is already running (errors after `MX_IWDG_Init()`, for example a failed sensor init), it is no longer refreshed, so the board resets and retries. Errors in the earlier clock, GPIO or timer setup stop the system in this safe state until a manual reset. `HardFault_Handler()` enters the same safe state.
 
 While the debugger halts the CPU, the watchdog is frozen (`__HAL_DBGMCU_FREEZE_IWDG()`), so breakpoints do not cause resets.
 
 Sensor faults are shown with all four LEDs blinking (system still running); fatal faults with all four LEDs steady.
+
+### Scheduler and timing
+
+The main loop is a time-triggered cooperative scheduler on the 1 ms SysTick tick. Each task runs to completion; tasks never interrupt each other, so data shared between them needs no locks. Only the input-capture ISR data is protected by a critical section.
+
+| Task | Period | Measured WCET | Utilisation (C/T) |
+|---|---|---|---|
+| Sensor (measure, logic, filter) | 60 ms | 15.4 µs | 0.026 % |
+| LEDs | 10 ms | 2.1 µs | 0.021 % |
+| Console (debug only) | 100 ms | 362 µs | 0.36 % |
+| **Total** | | | **≈ 0.41 %** |
+
+WCET was measured with the Cortex-M4 DWT cycle counter (1 cycle ≈ 6 ns at 168 MHz), keeping the maximum per task while exercising every state with SWV trace running (debug build, -O0). The longest task is about 28× shorter than the shortest period. The console task is dominated by ITM printf and is empty in release builds. The sensor period stays at 60 ms because the HC-SR04's no-echo pulse lasts about 47 ms.
 
 ### Verified on hardware
 
@@ -147,24 +186,21 @@ Sensor faults are shown with all four LEDs blinking (system still running); fata
 |---|---|
 | Watchdog: simulated main-loop hang | Reset after ~0.5 s, system restarts and recovers (2026-12-10) |
 | Error_Handler: forced init failure | All four LEDs on, watchdog resets the board and it retries (2026-12-11) |
-| Error_Handler: forced init failure | All four LEDs on, watchdog resets and retries (2026-12-11) |
 | HardFault: forced undefined instruction | All four LEDs on, watchdog resets and retries (2026-12-11) |
 | Nothing in range | SAFE (green), console shows "no echo" (2026-12-11) |
 | Object touching the sensor (blind zone) | Stays CRITICAL (blue) (2026-12-11) |
-| Sensor power removed | SENSOR ERROR, all four LEDs (2026-12-11) |
-| ECHO wire disconnected at the board (PA2 open) | Before: floating pin, fake 137–175 cm from 50 Hz mains hum. After internal pull-down: SENSOR ERROR (2026-12-12) |
-| Reset with object at 25 cm | All four LEDs briefly, then WARNING; no SAFE flash (2026-12-12) |
 | ECHO wire disconnected at the board (PA2 open) | Before: floating pin, fake 137–175 cm from 50 Hz mains hum. After internal pull-down: SENSOR ERROR (2026-12-12) |
 | Sensor power removed | SENSOR ERROR: all four LEDs blinking (2026-12-12) |
 | Reset with object at 25 cm | All four LEDs briefly, then WARNING; no SAFE flash (2026-12-12) |
 | Object held at a zone border (20 cm) | No flipping between WARNING and DANGER (2026-12-12) |
+| Scheduler regression test (all zones, touch, open space, sensor power removed) | Same behaviour as before the scheduler; WCET measured per task (2026-12-14) |
 
 ### Known limitations
 
 - The blind-zone hold only works if CRITICAL was confirmed first (about 180 ms below 10 cm). A very fast approach directly into the blind zone can still show SAFE.
+- After CRITICAL, a sudden "no echo" is treated as "object too close to measure" and CRITICAL is held until a real distance is measured. If a very close object is removed quickly or sideways, the display stays CRITICAL until something comes back into range.
 - The sensor's "no echo" pulse (~47 ms on this module) must end before the next trigger, so the measurement period must stay at 60 ms or more.
-
-All three are planned fixes (see Roadmap).
+- WCET values are measurement-based (longest time observed while exercising all states), not a formal worst-case proof.
 
 ---
 
@@ -176,7 +212,7 @@ All three are planned fixes (see Roadmap).
 | APB1 | /4 (TIM2 clock = 84 MHz) |
 | TIM2 prescaler | 83 → 1 MHz tick (1 µs) |
 | TIM2 period | 0xFFFFFFFF (32-bit, free-running) |
-| TIM2 channel 3 | Input capture, both edges, no prescaler, filter 0 |
+| TIM2 channel 3 | Input capture, both edges, no prescaler, filter 0, internal pull-down |
 | NVIC | TIM2 global interrupt enabled |
 | IWDG | LSI, prescaler 32, reload 499 → ~500 ms timeout |
 
@@ -195,11 +231,12 @@ Before writing, `ITM_SendChar()` checks the ITM enable bit (`ITM_TCR`, bit 0). W
 
 Example output:
 ```
-Parking sensor started
+Parking Sensor started
+State: SENSOR_ERROR, distance: 0 cm
 State: WARNING, distance: 27 cm
 State: DANGER, distance: 19 cm
 State: CRITICAL, distance: 9 cm
-State: SAFE, distance: 45 cm
+State: SAFE, distance: no echo
 ```
 
 ---
@@ -211,7 +248,7 @@ State: SAFE, distance: 45 cm
 3. Build the project (hammer icon).
 4. Run or debug it (the ST-LINK flashes the board automatically).
 
-> **Note on code generation:** all custom code lives between CubeMX `USER CODE BEGIN` / `USER CODE END` markers. Code outside these markers is overwritten when the `.ioc` file is regenerated. Back up `main.c` before regenerating.
+> **Note on code generation:** all custom code lives between CubeMX `USER CODE BEGIN` / `USER CODE END` markers or in separate modules. Code outside these markers is overwritten when the `.ioc` file is regenerated. Commit before regenerating and review the diff.
 
 ---
 
@@ -221,15 +258,20 @@ State: SAFE, distance: 45 cm
 Core/
   Inc/
     hcsr04_sensor.h   Sensor driver interface
-    park_logic.h      States, zone mapping, filter (no HAL)
+    park_logic.h      States, zone mapping, hysteresis, blind-zone hold, filter (no HAL)
+    scheduler.h       Scheduler interface (task table type)
+    timing.h          Execution-time measurement interface
     leds.h            LED output and safe state
     status.h          Debug console output
   Src/
-    main.c            Init, main loop, Error_Handler
+    main.c            Init, task table, task functions, main loop, Error_Handler
     hcsr04_sensor.c   HC-SR04 driver: trigger, input capture, plausibility check
-    park_logic.c      Distance-to-zone mapping and anti-flicker filter
+    park_logic.c      Zone mapping, hysteresis, blind-zone hold, anti-flicker filter
+    scheduler.c       Time-triggered cooperative scheduler, no HAL dependency
+    timing.c          DWT cycle-counter measurement (WCET per task)
     leds.c            Non-blocking LED blinking, safe state
     status.c          State-change and heartbeat printing
+    stm32f4xx_it.c    Interrupt and fault handlers (HardFault → safe state)
     syscalls.c        printf redirection to ITM
 *.ioc                 CubeMX configuration (pins, clock, TIM2, IWDG)
 ```
@@ -249,11 +291,13 @@ Core/
 - [x] Module split (sensor driver, logic, LEDs, status)
 - [x] Race-condition fix: critical section around shared ISR data
 - [x] Independent watchdog, verified on hardware
-- [x] Safe state (all LEDs) in Error_Handler
+- [x] Safe state (all LEDs) in Error_Handler and HardFault_Handler
 - [x] Internal pull-down on PA2 so a broken wire can never leave the input floating
 - [x] Separate "out of range" from "sensor fault"; start in a non-SAFE state after reset
+- [x] Blind-zone hold: stay CRITICAL when an object is too close to measure
+- [x] Distinct fault indication: sensor fault blinks, fatal fault steady
 - [x] Hysteresis at zone borders to stop flipping between neighbouring states
-- [ ] Cooperative scheduler to replace `HAL_Delay()`, plus WCET / timing measurement
+- [x] Cooperative scheduler to replace `HAL_Delay()`, plus WCET / timing measurement
 - [ ] Static analysis (compiler warnings, cppcheck MISRA) and PC unit tests for `park_logic`
 
 ---
@@ -273,10 +317,10 @@ Core/
 - **"No echo" is not the same as "sensor broken".** The HC-SR04 sends a ~47 ms timeout pulse when nothing is in range. Measuring it with Live Expressions showed that "nothing there" and "no signal at all" can be told apart, so out of range is now SAFE while a dead sensor is still an error.
 - **A fix can open a new hole.** Treating "no echo" as SAFE made the board show green when an object touched the sensor (blind zone). Testing the edge case right after the change found it, and a blind-zone hold now keeps CRITICAL.
 - **Different faults need different signals.** Sensor faults blink (system still alive), fatal faults are steady. Before, both looked identical, so the LEDs could not tell you what was wrong.
+- **Measure, don't assume.** The cooperative scheduler is only safe if every task is short. Measuring WCET with the DWT cycle counter turned that assumption into evidence, and showed that debug printing is the largest timing cost.
 
 ---
 
 ## Author
 
 **Pranali** · GitHub: [@PranaliDalavi](https://github.com/PranaliDalavi)
-
