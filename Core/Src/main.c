@@ -27,6 +27,7 @@
 #include "status.h"
 #include "hcsr04_sensor.h"
 #include "scheduler.h"
+#include "timing.h"
 
 
 /* USER CODE END Includes */
@@ -133,6 +134,7 @@ int main(void)
 #ifdef DEBUG
 	(void) printf("Parking Sensor started\r\n");
 #endif
+	timing_init();
 	scheduler_init(tasks, TASK_COUNT, HAL_GetTick());
   /* USER CODE END 2 */
 
@@ -439,6 +441,7 @@ static void MX_GPIO_Init(void)
 
 /* USER CODE BEGIN 4 */
 static void task_sensor(void) {
+	uint32_t t0 =timing_start();
 	ParkState raw_state;
 
 	distance_cm = hcsr04_measure_cm();
@@ -447,15 +450,25 @@ static void task_sensor(void) {
 	raw_state = park_blind_zone_hold(raw_state,
 			(distance_cm == HCSR04_OUT_OF_RANGE_CM), state);
 	state = filter_state(raw_state);
-}
 
+	timing_stop(TIMING_SENSOR, t0);
+}
 static void task_leds(void) {
+	uint32_t t0 = timing_start();
+
 	update_leds(state);
+
+	timing_stop(TIMING_LEDS, t0);
 }
 
 static void task_status(void) {
+	uint32_t t0 = timing_start();
+
 	print_status(state, distance_cm);
+
+	timing_stop(TIMING_STATUS, t0);
 }
+
 /* USER CODE END 4 */
 
 /**
