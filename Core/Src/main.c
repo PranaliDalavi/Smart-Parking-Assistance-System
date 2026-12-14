@@ -26,6 +26,8 @@
 #include "leds.h"
 #include "status.h"
 #include "hcsr04_sensor.h"
+#include "scheduler.h"
+
 
 /* USER CODE END Includes */
 
@@ -37,8 +39,10 @@
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 
-/* --- Main loop --- */
-#define LOOP_DELAY_MS            (60U)
+/* --- Task periods --- */
+#define SENSOR_PERIOD_MS         (60U)
+#define LED_PERIOD_MS            (10U)
+#define STATUS_PERIOD_MS         (100U)
 
 /* USER CODE END PD */
 
@@ -53,7 +57,8 @@ IWDG_HandleTypeDef hiwdg;
 TIM_HandleTypeDef htim2;
 
 /* USER CODE BEGIN PV */
-
+static uint32_t  distance_cm = 0U;
+static ParkState state       = STATE_SENSOR_ERROR;
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -63,11 +68,20 @@ static void MX_TIM2_Init(void);
 static void MX_IWDG_Init(void);
 
 /* USER CODE BEGIN PFP */
-
+static void task_sensor(void);
+static void task_leds(void);
+static void task_status(void);
+/* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
+static SchedulerTask tasks[] = {
+	{ task_sensor, SENSOR_PERIOD_MS, 0U },
+	{ task_leds,   LED_PERIOD_MS,    0U },
+	{ task_status, STATUS_PERIOD_MS, 0U },
+};
 
+#define TASK_COUNT  ((uint32_t)(sizeof(tasks) / sizeof(tasks[0])))
 /* USER CODE END 0 */
 
 /**
@@ -78,10 +92,6 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-
-	uint32_t distance_cm = 0U;
-	ParkState raw_state = STATE_SENSOR_ERROR;
-	ParkState state = STATE_SENSOR_ERROR;
 
   /* USER CODE END 1 */
 
@@ -123,6 +133,7 @@ int main(void)
 #ifdef DEBUG
 	(void) printf("Parking Sensor started\r\n");
 #endif
+	scheduler_init(tasks, TASK_COUNT, HAL_GetTick());
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -133,18 +144,8 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
 
-		distance_cm = hcsr04_measure_cm();
-		raw_state = park_distance_to_state(distance_cm);
-		raw_state = park_apply_hysteresis(raw_state, distance_cm, state);
-		raw_state = park_blind_zone_hold(raw_state,
-				(distance_cm == HCSR04_OUT_OF_RANGE_CM), state);
-		state = filter_state(raw_state);
-		update_leds(state);
-		print_status(state, distance_cm);
-
-
+		scheduler_run(tasks, TASK_COUNT, HAL_GetTick());
 		(void) HAL_IWDG_Refresh(&hiwdg);
-		HAL_Delay(LOOP_DELAY_MS);
 	}
 
   /* USER CODE END 3 */
@@ -437,7 +438,24 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
+static void task_sensor(void) {
+	ParkState raw_state;
 
+	distance_cm = hcsr04_measure_cm();
+	raw_state = park_distance_to_state(distance_cm);
+	raw_state = park_apply_hysteresis(raw_state, distance_cm, state);
+	raw_state = park_blind_zone_hold(raw_state,
+			(distance_cm == HCSR04_OUT_OF_RANGE_CM), state);
+	state = filter_state(raw_state);
+}
+
+static void task_leds(void) {
+	update_leds(state);
+}
+
+static void task_status(void) {
+	print_status(state, distance_cm);
+}
 /* USER CODE END 4 */
 
 /**
