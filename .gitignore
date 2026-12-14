@@ -20,4 +20,6 @@ Backup/
 *.bak
 
 # Personal files
-*.xlsxcppcheck_report.txt
+*.xlsx
+cppcheck_report.txt
+
