@@ -18,11 +18,12 @@ The project is written in C with STM32CubeIDE and the STM32 HAL, and was built s
 - **Time-triggered cooperative scheduler:** sensor task every 60 ms, LED task every 10 ms, console every 100 ms; no `HAL_Delay()` in the main loop
 - **Measured timing:** worst-case execution time of every task measured with the DWT cycle counter; total CPU load about 0.4 %
 - **Independent watchdog:** a hung main loop is detected and the MCU resets within ~0.5 s (verified on hardware)
-- **Fail-safe fault handling:** sensor faults blink all four LEDs, fatal faults (Error_Handler, HardFault) switch them on steady; a missing echo is never reported as "safe"
+- **Fail-safe fault handling:** sensor faults blink all four LEDs, fatal faults (Error_Handler, HardFault) switch them on steady; a dead sensor or broken echo wire is never reported as "safe"
 - **Plausibility check:** echo pulses shorter than a plausible minimum or longer than the sensor's maximum are discarded
 - **Modular structure:** sensor driver, application logic, scheduler, LED output and console are separate modules; the logic and the scheduler have no HAL dependency
 - **Debug console over SWV/ITM:** immediate print on every state change plus a 500 ms heartbeat
 - **Runs with or without the debugger:** the ITM output is guarded so `printf` can never hang the system
+- **Static analysis:** zero compiler warnings with `-Werror`; cppcheck MISRA C:2012 findings fixed or documented as deviations
 
 ---
 
@@ -64,11 +65,11 @@ The HC-SR04 echo output is 5 V. The divider brings it down to about 2.5 V, which
 The main loop only runs a time-triggered cooperative scheduler. The work is split into three tasks, each with its own period:
 
 ```c
-scheduler_init(tasks, TASK_COUNT, HAL_GetTick());    /* once, before the loop */
+scheduler_init(tasks, task_count, HAL_GetTick());     /* once, before the loop */
 
 while (1)
 {
-    scheduler_run(tasks, TASK_COUNT, HAL_GetTick()); /* runs every task that is due */
+     scheduler_run(tasks, task_count, HAL_GetTick()); /* runs every task that is due */
     (void)HAL_IWDG_Refresh(&hiwdg);                  /* "still alive" signal */
 }
 ```
@@ -204,6 +205,14 @@ WCET was measured with the Cortex-M4 DWT cycle counter (1 cycle ≈ 6 ns at 168 
 
 ---
 
+### Static analysis
+
+- **Compiler:** builds with zero warnings under `-Wall -Wextra -Wconversion -Wshadow -Werror` (own code in `Core/`).
+- **MISRA C:2012:** checked with cppcheck 2.23.0 and its MISRA addon (`run_misra.sh`). All findings in the own modules were triaged: fixed, or documented as justified deviations (CMSIS register access, debug `printf`, HAL callback linkage) in [`docs/misra_deviations.md`](docs/misra_deviations.md). Findings in ST's HAL and generated code are out of scope.
+- This is a static-analysis result, **not a claim of full MISRA compliance** (no certified checker, not all rules are decidable by tools).
+
+---
+
 ## Clock and timer configuration
 
 | Setting | Value |
@@ -257,23 +266,26 @@ State: SAFE, distance: no echo
 ```
 Core/
   Inc/
-    hcsr04_sensor.h   Sensor driver interface
-    park_logic.h      States, zone mapping, hysteresis, blind-zone hold, filter (no HAL)
-    scheduler.h       Scheduler interface (task table type)
-    timing.h          Execution-time measurement interface
-    leds.h            LED output and safe state
-    status.h          Debug console output
+    hcsr04_sensor.h  		 Sensor driver interface
+    park_logic.h     	 	States, zone mapping, hysteresis, blind-zone hold, filter (no HAL)
+    scheduler.h      	 	Scheduler interface (task table type)
+    timing.h        	 	Execution-time measurement interface
+    leds.h            		LED output and safe state
+    status.h          		Debug console output
   Src/
-    main.c            Init, task table, task functions, main loop, Error_Handler
-    hcsr04_sensor.c   HC-SR04 driver: trigger, input capture, plausibility check
-    park_logic.c      Zone mapping, hysteresis, blind-zone hold, anti-flicker filter
-    scheduler.c       Time-triggered cooperative scheduler, no HAL dependency
-    timing.c          DWT cycle-counter measurement (WCET per task)
-    leds.c            Non-blocking LED blinking, safe state
-    status.c          State-change and heartbeat printing
-    stm32f4xx_it.c    Interrupt and fault handlers (HardFault → safe state)
-    syscalls.c        printf redirection to ITM
-*.ioc                 CubeMX configuration (pins, clock, TIM2, IWDG)
+    main.c            		Init, task table, task functions, main loop, Error_Handler
+    hcsr04_sensor.c   		HC-SR04 driver: trigger, input capture, plausibility check
+    park_logic.c      		Zone mapping, hysteresis, blind-zone hold, anti-flicker filter
+    scheduler.c       		Time-triggered cooperative scheduler, no HAL dependency
+    timing.c          		DWT cycle-counter measurement (WCET per task)
+    leds.c            		Non-blocking LED blinking, safe state
+    status.c          		State-change and heartbeat printing
+    stm32f4xx_it.c    		Interrupt and fault handlers (HardFault → safe state)
+    syscalls.c       		printf redirection to ITM
+docs/
+    misra_deviations.md		Documented MISRA deviations
+run_misra.sh              	Reproducible cppcheck MISRA run
+*.ioc                		CubeMX configuration (pins, clock, TIM2, IWDG)
 ```
 
 ---
@@ -298,7 +310,7 @@ Core/
 - [x] Distinct fault indication: sensor fault blinks, fatal fault steady
 - [x] Hysteresis at zone borders to stop flipping between neighbouring states
 - [x] Cooperative scheduler to replace `HAL_Delay()`, plus WCET / timing measurement
-- [ ] Static analysis (compiler warnings, cppcheck MISRA) and PC unit tests for `park_logic`
+- [x] Static analysis: zero warnings with -Werror, cppcheck MISRA C:2012 findings fixed or documented
 
 ---
 

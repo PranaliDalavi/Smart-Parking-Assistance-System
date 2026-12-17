@@ -12,11 +12,11 @@
 #define TRIG_PULSE_US            (11U)     /* datasheet: at least 10 us */
 #define ECHO_US_PER_CM           (58U)     /* round trip at ~343 m/s    */
 #define ECHO_MIN_US              (100U)    /* shorter than 2 cm: glitch */
-#define ECHO_MAX_US              (40000U)  /* longer than any real pulse (~38 ms): glitch */
+#define ECHO_MAX_US              (40000U)  /* above this: no-object timeout pulse (~47 ms measured), not a distance */
 #define ECHO_NO_OBJECT_MAX_US    (60000U)
 
-static TIM_HandleTypeDef *hcsr04_tim;
-static volatile uint32_t ic_width;
+static TIM_HandleTypeDef *hcsr04_tim = NULL;
+static volatile uint32_t ic_width = 0U;
 static volatile bool ic_ready = false;
 
 static void delay_us(uint32_t us) {
